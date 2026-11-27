@@ -501,8 +501,8 @@ footer{
 .quicklink-desc{
   font-size:0.88rem; line-height:1.55; color:var(--cream-dim); margin:0; flex-grow:1;
 }
-.quicklinks-grid-wide{ max-width:1100px; }
-.quicklinks-grid-wide .quicklink-btn{ flex-basis:320px; }
+.quicklinks-grid-wide{ max-width:720px; }
+.quicklinks-grid-wide .quicklink-btn{ flex:1 1 320px; max-width:350px; }
 
 /* ---------- Roommates & Strictly Partners ---------- */
 .post-cta-row{
