@@ -687,3 +687,14 @@ footer{
 .news-form{ display:flex; flex-direction:column; gap:10px; }
 .news-form input{ padding:12px; font:inherit; background:var(--bg); color:var(--cream); border:1px solid var(--cream-dim); border-radius:2px; }
 .news-msg{ margin:12px 0 0 !important; min-height:1.2em; color:var(--cream-dim); }
+
+/* Per-event application buttons */
+.apply-card{ cursor:default; }
+.apply-card:hover{ transform:none; }
+.apply-events{ display:flex; flex-direction:column; gap:8px; margin-top:16px; width:100%; }
+.apply-ev{ display:flex; justify-content:space-between; align-items:center; gap:12px; padding:11px 14px; border:1px solid var(--cream-dim); border-radius:2px; color:var(--cream); text-decoration:none; font-family:var(--mono); font-size:.8rem; letter-spacing:.06em; text-transform:uppercase; }
+.apply-ev span{ color:var(--terracotta-bright); white-space:nowrap; }
+a.apply-ev:hover{ background:var(--cream); color:var(--bg); }
+a.apply-ev:hover span{ color:var(--bg); }
+.apply-ev.soon{ opacity:.55; border-style:dashed; }
+.apply-ev.soon span{ color:var(--cream-dim); }
