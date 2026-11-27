@@ -28,7 +28,7 @@ document.addEventListener('DOMContentLoaded', function () {
       '<span class="eyebrow">Stay Up to Date</span>' +
       '<h2>Your Backstage Pass to the Country Dance World</h2>' +
       '<p>Get GCC news, exclusive announcements and upcoming events straight to your inbox.</p>' +
-      '<form class="news-form"><input type="email" placeholder="Enter your email" required autocomplete="email">' +
+      '<form class="news-form"><input type="text" name="name" placeholder="Your name" required autocomplete="name" maxlength="100"><input type="email" placeholder="Enter your email" required autocomplete="email">' +
       '<button type="submit" class="btn solid">Subscribe</button></form>' +
       '<p class="news-msg" role="status"></p>';
     document.body.appendChild(d);
@@ -39,7 +39,7 @@ document.addEventListener('DOMContentLoaded', function () {
       e.preventDefault();
       var btn = form.querySelector('button'); btn.disabled = true; msg.textContent = '';
       fetch('/api/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: form.querySelector('input').value, source: 'popup' }) })
+        body: JSON.stringify({ name: form.querySelector('input[name=name]').value, email: form.querySelector('input[type=email]').value, source: 'popup' }) })
         .then(function (r) { if (!r.ok) throw 0; form.style.display = 'none'; msg.textContent = 'Thanks for subscribing! \u{1F920}';
           try { localStorage.setItem('gcc-subscribed', '1'); } catch (x) {} setTimeout(function () { d.close(); }, 2200); })
         .catch(function () { btn.disabled = false; msg.textContent = 'That didn\u2019t go through. Check your email and try again.'; });

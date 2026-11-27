@@ -219,8 +219,8 @@ async function loadSubscribers() {
   try {
     const { subscribers } = await api('subscribers');
     $('sub-summary').textContent = `${subscribers.length} subscribers`;
-    const rows = subscribers.map((r) => el('tr', {}, el('td', {}, fmt(r.created_at)), el('td', {}, el('a', { href: 'mailto:' + r.email }, r.email)), el('td', {}, r.source || ''), el('td', {}, r.mc_status === 'ok' ? 'Synced' : (r.mc_status || 'Not synced'))));
-    $('sub-table').tBodies[0].replaceChildren(...(rows.length ? rows : [el('tr', {}, el('td', { colspan: 4, class: 'empty' }, 'No signups yet.'))]));
+    const rows = subscribers.map((r) => el('tr', {}, el('td', {}, fmt(r.created_at)), el('td', {}, r.name || ''), el('td', {}, el('a', { href: 'mailto:' + r.email }, r.email)), el('td', {}, r.source || ''), el('td', {}, r.mc_status === 'ok' ? 'Synced' : (r.mc_status || 'Not synced'))));
+    $('sub-table').tBodies[0].replaceChildren(...(rows.length ? rows : [el('tr', {}, el('td', { colspan: 5, class: 'empty' }, 'No signups yet.'))]));
   } catch (e) { fail(e); }
 }
 
