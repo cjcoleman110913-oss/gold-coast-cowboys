@@ -110,10 +110,12 @@
       <div><button class="btn solid" id="j-save" type="button">Save judges</button></div>
     </div>
     <div class="panel">
-      <h2>Results</h2>
-      <p class="hint">Scores run 0–10. Each entrant's score is the average of the judges who scored them, ranked within each entry type. Entrants can't see anything until you publish.</p>
+      <h2>Rounds &amp; results</h2>
+      <p class="hint">Prelims and semi-finals: judges mark each dancer Yes, Alt 1, Alt 2 or No. You pick who advances. Finals: judges rank the finalists and placements are worked out by relative placement (majority rules). Judges only see the current round, and dancers see nothing until you publish the finals.</p>
+      <p id="j-round-line"><strong></strong></p>
+      <div class="filters"><label>Show<select id="j-view"><option value="prelims">Prelims</option><option value="semis">Semi-finals</option><option value="finals">Finals</option></select></label></div>
       <div id="j-results"></div>
-      <div class="form-actions"><button class="btn" id="j-refresh" type="button">Refresh</button><button class="btn solid" id="j-publish" type="button"></button></div>
+      <div class="form-actions" id="j-actions"></div>
     </div>
   </section>
 
@@ -145,6 +147,6 @@
     <div class="panel"><h2>Pending invites</h2><ul id="invite-list" class="plain-list"></ul></div>
   </section>
 </main>
-<script type="module" src="dashboard.js?v=4"></script>
+<script type="module" src="dashboard.js?v=5"></script>
 </body>
 </html>

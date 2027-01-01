@@ -6,7 +6,7 @@ import {
   startSession, endSession, requireAdmin, assertNotLocked, recordFailure, clearFailures
 } from '../../lib/auth.js';
 import { listCompetitions, ROLES } from '../../lib/passes.js';
-import { computeResults } from '../../lib/judging.js';
+import { computeResults, entrantsByRound, MARKS } from '../../lib/judging.js';
 import { listBundles } from '../../lib/bundles.js';
 import { getStripe } from '../../lib/stripe.js';
 import { sendEmail } from '../../lib/notify.js';
@@ -329,13 +329,53 @@ const actions = {
     send(res, 200, { ok: true });
   },
 
-  // --- what a judge sees: only their assigned competitions, only their own scores ---
+  // Move a competition to its next round, choosing who goes through. Judges only ever see the current round.
+  async 'round-advance'(req, res) {
+    need(req, 'POST');
+    await requireAdmin(req);
+    const b = await readJson(req);
+    const cid = Number.parseInt(b.competitionId, 10);
+    const to = String(b.toRound || '');
+    if (!['semis', 'finals'].includes(to)) throw new HttpError(400, 'Choose semis or finals.');
+    const ids = [...new Set((Array.isArray(b.orderIds) ? b.orderIds : []).map((x) => Number.parseInt(x, 10)))];
+    if (!Number.isInteger(cid) || ids.some((x) => !Number.isInteger(x))) throw new HttpError(400, 'Invalid request.');
+    if (!ids.length) throw new HttpError(400, 'Pick at least one dancer to advance.');
+    await tx(async (db) => {
+      const { rows: [c] } = await db.query('SELECT current_round FROM competitions WHERE id = $1 FOR UPDATE', [cid]);
+      if (!c) throw new HttpError(404, 'Competition not found.');
+      const from = c.current_round;
+      if (from === 'finals' || (from === 'semis' && to !== 'finals') || from === to) throw new HttpError(409, `You can't move from ${from} to ${to}.`);
+      const src = from === 'prelims'
+        ? `SELECT o.id FROM orders o JOIN pass_types pt ON pt.id = o.pass_type_id WHERE pt.competition_id = $1 AND o.status = 'paid'`
+        : `SELECT o.id FROM round_entries re JOIN orders o ON o.id = re.order_id JOIN pass_types pt ON pt.id = o.pass_type_id WHERE pt.competition_id = $1 AND re.round = '${from}' AND o.status = 'paid'`;
+      const { rows: ok } = await db.query(`SELECT id FROM (${src}) x WHERE id = ANY($2::int[])`, [cid, ids]);
+      if (ok.length !== ids.length) throw new HttpError(400, `Everyone advancing must be in ${from}.`);
+      await db.query(`DELETE FROM round_entries WHERE round = $2 AND order_id IN (SELECT o.id FROM orders o JOIN pass_types pt ON pt.id = o.pass_type_id WHERE pt.competition_id = $1)`, [cid, to]);
+      for (const id of ids) await db.query('INSERT INTO round_entries (order_id, round) VALUES ($1,$2)', [id, to]);
+      await db.query('UPDATE competitions SET current_round = $2 WHERE id = $1', [cid, to]);
+    });
+    send(res, 200, { ok: true });
+  },
+
+  // Go back a round (e.g. a mistake). Keeps all marks and placements.
+  async 'round-back'(req, res) {
+    need(req, 'POST');
+    await requireAdmin(req);
+    const cid = Number.parseInt((await readJson(req)).competitionId, 10);
+    const r = await query(`UPDATE competitions SET current_round = CASE current_round WHEN 'finals' THEN
+        (CASE WHEN EXISTS (SELECT 1 FROM round_entries re JOIN orders o ON o.id = re.order_id JOIN pass_types pt ON pt.id = o.pass_type_id WHERE pt.competition_id = $1 AND re.round = 'semis') THEN 'semis' ELSE 'prelims' END)
+        ELSE 'prelims' END WHERE id = $1 RETURNING current_round`, [cid]);
+    if (!r.rows[0]) throw new HttpError(404, 'Competition not found.');
+    send(res, 200, { ok: true, currentRound: r.rows[0].current_round });
+  },
+
+  // --- what a judge sees: only their assigned competitions, only the current round, only their own marks ---
   async 'judge-competitions'(req, res) {
     need(req, 'GET');
     const { admin } = await requireAdmin(req, { allowJudge: true });
     if (admin.role !== 'judge') throw new HttpError(403, 'This page is for judges.');
     const { rows } = await query(
-      `SELECT c.id, c.title, c.event_date, c.location FROM judge_assignments ja JOIN competitions c ON c.id = ja.competition_id
+      `SELECT c.id, c.title, c.event_date, c.location, c.current_round FROM judge_assignments ja JOIN competitions c ON c.id = ja.competition_id
         WHERE ja.judge_id = $1 ORDER BY c.event_date NULLS LAST, c.title`, [admin.id]);
     send(res, 200, { competitions: rows, judge: { name: admin.name } });
   },
@@ -346,43 +386,70 @@ const actions = {
     if (admin.role !== 'judge') throw new HttpError(403, 'This page is for judges.');
     const cid = Number.parseInt(url(req).searchParams.get('competition'), 10);
     const { rows: [c] } = await query(
-      `SELECT c.id, c.title FROM judge_assignments ja JOIN competitions c ON c.id = ja.competition_id WHERE ja.judge_id = $1 AND c.id = $2`, [admin.id, cid]);
+      `SELECT c.id, c.title, c.current_round FROM judge_assignments ja JOIN competitions c ON c.id = ja.competition_id WHERE ja.judge_id = $1 AND c.id = $2`, [admin.id, cid]);
     if (!c) throw new HttpError(403, 'You are not assigned to this competition.');
-    const { rows } = await query(
-      `SELECT o.id AS order_id, o.buyer_name AS name, pt.name AS entry, pt.role, s.score::float AS score, COALESCE(s.callback, false) AS callback, s.comment
-         FROM orders o JOIN pass_types pt ON pt.id = o.pass_type_id
-         LEFT JOIN scores s ON s.order_id = o.id AND s.judge_id = $2
-        WHERE pt.competition_id = $1 AND o.status = 'paid' ORDER BY pt.id, o.id`, [cid, admin.id]);
-    send(res, 200, { competition: c, entries: rows });
+    const entrants = await entrantsByRound(cid, c.current_round);
+    const { rows: mine } = c.current_round === 'finals'
+      ? await query(`SELECT order_id, place FROM placements WHERE judge_id = $1 AND order_id = ANY($2::int[])`, [admin.id, entrants.map((e) => e.order_id)])
+      : await query(`SELECT order_id, mark FROM marks WHERE judge_id = $1 AND round = $2 AND order_id = ANY($3::int[])`, [admin.id, c.current_round, entrants.map((e) => e.order_id)]);
+    const groups = [];
+    for (const e of entrants) {
+      let g = groups.find((x) => x.passTypeId === e.pt_id);
+      if (!g) groups.push(g = { passTypeId: e.pt_id, name: e.pt_name, entries: [] });
+      const m = mine.find((x) => x.order_id === e.order_id);
+      g.entries.push({ orderId: e.order_id, name: e.name, mark: m?.mark ?? null, place: m?.place ?? null });
+    }
+    if (c.current_round === 'finals') for (const g of groups) g.entries.sort((a, b) => (a.place ?? 1e9) - (b.place ?? 1e9) || a.orderId - b.orderId);
+    send(res, 200, { competition: { id: c.id, title: c.title }, round: c.current_round, groups });
   },
 
-  async 'judge-score'(req, res) {
+  // Prelims / semis: Yes, Alt 1, Alt 2 or No for one dancer.
+  async 'judge-mark'(req, res) {
     need(req, 'POST');
     const { admin } = await requireAdmin(req, { allowJudge: true });
     if (admin.role !== 'judge') throw new HttpError(403, 'This page is for judges.');
     const b = await readJson(req);
     const orderId = Number.parseInt(b.orderId, 10);
     if (!Number.isInteger(orderId)) throw new HttpError(400, 'Invalid request.');
+    const mark = b.mark == null || b.mark === '' ? null : String(b.mark);
+    if (mark && !MARKS.includes(mark)) throw new HttpError(400, 'Mark must be Yes, Alt 1, Alt 2 or No.');
     const { rows: [o] } = await query(
-      `SELECT o.id FROM orders o JOIN pass_types pt ON pt.id = o.pass_type_id
-         JOIN judge_assignments ja ON ja.competition_id = pt.competition_id AND ja.judge_id = $2
-        WHERE o.id = $1 AND o.status = 'paid'`, [orderId, admin.id]);
-    if (!o) throw new HttpError(403, 'You are not assigned to score this entry.');
-    let score = null;
-    if (b.score !== '' && b.score != null) {
-      score = Math.round(Number(b.score) * 10) / 10;
-      if (!Number.isFinite(score) || score < 0 || score > 10) throw new HttpError(400, 'Scores run from 0 to 10.');
-    }
-    const callback = b.callback === true;
-    const comment = String(b.comment || '').trim().slice(0, 1000) || null;
-    if (score == null && !callback && !comment) {
-      await query('DELETE FROM scores WHERE order_id = $1 AND judge_id = $2', [orderId, admin.id]);
-    } else {
-      await query(
-        `INSERT INTO scores (order_id, judge_id, score, callback, comment) VALUES ($1,$2,$3,$4,$5)
-         ON CONFLICT (order_id, judge_id) DO UPDATE SET score = $3, callback = $4, comment = $5, updated_at = now()`,
-        [orderId, admin.id, score, callback, comment]);
-    }
+      `SELECT o.id, c.current_round FROM orders o JOIN pass_types pt ON pt.id = o.pass_type_id JOIN competitions c ON c.id = pt.competition_id
+         JOIN judge_assignments ja ON ja.competition_id = c.id AND ja.judge_id = $2 WHERE o.id = $1 AND o.status = 'paid'`, [orderId, admin.id]);
+    if (!o) throw new HttpError(403, 'You are not assigned to mark this dancer.');
+    if (o.current_round === 'finals') throw new HttpError(409, 'The finals are ranked, not marked.');
+    const { rows: inRound } = await query(
+      o.current_round === 'prelims' ? 'SELECT 1' : `SELECT 1 FROM round_entries WHERE order_id = $1 AND round = 'semis'`, o.current_round === 'prelims' ? [] : [orderId]);
+    if (!inRound[0]) throw new HttpError(409, 'That dancer is not in this round.');
+    if (!mark) await query('DELETE FROM marks WHERE order_id = $1 AND judge_id = $2 AND round = $3', [orderId, admin.id, o.current_round]);
+    else await query(
+      `INSERT INTO marks (order_id, judge_id, round, mark) VALUES ($1,$2,$3,$4)
+       ON CONFLICT (order_id, judge_id, round) DO UPDATE SET mark = $4, updated_at = now()`, [orderId, admin.id, o.current_round, mark]);
+    send(res, 200, { ok: true });
+  },
+
+  // Finals: the judge's full ranking of one entry type, best first. Replaces any earlier ranking.
+  async 'judge-rank'(req, res) {
+    need(req, 'POST');
+    const { admin } = await requireAdmin(req, { allowJudge: true });
+    if (admin.role !== 'judge') throw new HttpError(403, 'This page is for judges.');
+    const b = await readJson(req);
+    const cid = Number.parseInt(b.competitionId, 10), ptId = Number.parseInt(b.passTypeId, 10);
+    const order = (Array.isArray(b.orderIds) ? b.orderIds : []).map((x) => Number.parseInt(x, 10));
+    if (!Number.isInteger(cid) || !Number.isInteger(ptId) || order.some((x) => !Number.isInteger(x))) throw new HttpError(400, 'Invalid request.');
+    await tx(async (db) => {
+      const { rows: [c] } = await db.query(
+        `SELECT c.current_round FROM judge_assignments ja JOIN competitions c ON c.id = ja.competition_id WHERE ja.judge_id = $1 AND c.id = $2`, [admin.id, cid]);
+      if (!c) throw new HttpError(403, 'You are not assigned to this competition.');
+      if (c.current_round !== 'finals') throw new HttpError(409, 'The competition is not in the finals.');
+      const { rows: fin } = await db.query(
+        `SELECT o.id FROM round_entries re JOIN orders o ON o.id = re.order_id JOIN pass_types pt ON pt.id = o.pass_type_id
+          WHERE pt.competition_id = $1 AND pt.id = $2 AND re.round = 'finals' AND o.status = 'paid'`, [cid, ptId]);
+      const want = fin.map((r) => r.id).sort((x, y) => x - y), got = [...order].sort((x, y) => x - y);
+      if (!want.length || want.length !== got.length || want.some((v, i) => v !== got[i])) throw new HttpError(400, 'Rank every finalist in this group exactly once.');
+      await db.query('DELETE FROM placements WHERE judge_id = $1 AND order_id = ANY($2::int[])', [admin.id, want]);
+      for (let i = 0; i < order.length; i++) await db.query('INSERT INTO placements (order_id, judge_id, place) VALUES ($1,$2,$3)', [order[i], admin.id, i + 1]);
+    });
     send(res, 200, { ok: true });
   },
 

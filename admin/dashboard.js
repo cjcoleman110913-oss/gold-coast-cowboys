@@ -316,37 +316,69 @@ async function loadJudging() {
     await loadJudgingFor();
   } catch (e) { fail(e); }
 }
+const RN = { prelims: 'Prelims', semis: 'Semi-finals', finals: 'Finals' };
+let lastCid = null;
 async function loadJudgingFor() {
   const cid = Number($('j-comp').value);
   if (!cid) return;
   try {
     const r = await api('results', { query: { competition: cid } });
+    if (lastCid !== cid) { $('j-view').value = r.currentRound; lastCid = cid; }
     $('j-judges').replaceChildren(...(judgeData.length ? judgeData.map((j) => el('label', { class: 'radio' },
       el('input', { type: 'checkbox', value: j.id, checked: j.competition_ids.includes(cid) }), ` ${j.name} (${j.email})`))
       : [el('p', { class: 'empty' }, 'No judges yet. Invite one from the Team tab.')]));
-    $('j-publish').textContent = r.competition.resultsPublished ? 'Unpublish results' : 'Publish results to dancers';
-    $('j-publish').dataset.published = r.competition.resultsPublished ? '1' : '';
-    const nJ = r.judges.length;
-    $('j-results').replaceChildren(...(r.groups.some((g) => g.entries.length) ? r.groups.filter((g) => g.entries.length).map((g) => el('div', {},
-      el('h3', {}, g.name),
-      el('div', { class: 'table-wrap' }, el('table', {},
-        el('thead', {}, el('tr', {}, ...['Place', 'Entrant', 'Average', 'Judges scored', 'Callbacks'].map((h) => el('th', {}, h)))),
-        el('tbody', {}, ...g.entries.map((e) => el('tr', {},
-          el('td', {}, e.rank || '—'), el('td', {}, e.name), el('td', {}, e.avg == null ? '—' : e.avg.toFixed(2)),
-          el('td', {}, `${e.judgesScored} of ${nJ}`), el('td', {}, e.callbacks))))))))
-      : [el('p', { class: 'empty' }, 'No paid entrants yet.')]));
+    $('j-round-line').firstChild.textContent = `Judges are currently scoring: ${RN[r.currentRound]}`;
+    const view = $('j-view').value, nJ = r.judges.length, isCurrent = view === r.currentRound;
+    const groups = r[view].filter((g) => g.entries.length);
+    const boxes = [];
+    const table = (head, rows) => el('div', { class: 'table-wrap' }, el('table', {},
+      el('thead', {}, el('tr', {}, ...head.map((h) => el('th', {}, h)))), el('tbody', {}, ...rows)));
+    let blocks;
+    if (view === 'finals') {
+      blocks = groups.map((g) => {
+        const rows = g.entries.map((e) => el('tr', {}, el('td', {}, e.place || '—'), el('td', {}, e.name), ...e.byJudge.map((b) => el('td', {}, b.place || '—'))));
+        const note = `${g.judgesDone} of ${nJ} judges have ranked this group${g.judgesDone < nJ ? '. Placements use only the judges who finished.' : '.'}`;
+        return el('div', {}, el('h3', {}, g.name), el('p', { class: 'hint' }, note), table(['Place', 'Finalist', ...r.judges.map((j) => j.name)], rows));
+      });
+      if (!blocks.length) blocks = [el('p', { class: 'empty' }, 'Nobody is in the finals yet. Advance dancers from the semi-finals or prelims.')];
+    } else {
+      blocks = groups.map((g) => {
+        const rows = g.entries.map((e) => {
+          const cb = el('input', { type: 'checkbox', value: e.orderId, checked: isCurrent ? (e.advanced || e.suggested) : e.advanced, disabled: !isCurrent });
+          boxes.push(cb);
+          return el('tr', {}, el('td', {}, cb), el('td', {}, e.name), el('td', {}, e.yes), el('td', {}, e.alt1), el('td', {}, e.alt2), el('td', {}, e.no), el('td', {}, `${e.judgesMarked} of ${nJ}`));
+        });
+        return el('div', {}, el('h3', {}, g.name), table([isCurrent ? 'Advance' : 'Advanced', 'Dancer', 'Yes', 'Alt 1', 'Alt 2', 'No', 'Judges marked'], rows));
+      });
+      if (!blocks.length) blocks = [el('p', { class: 'empty' }, view === 'prelims' ? 'No paid entrants yet.' : 'Nobody is in this round yet.')];
+    }
+    $('j-results').replaceChildren(...blocks);
+    const acts = [];
+    const advance = (to) => el('button', { class: 'btn solid', type: 'button', onclick: async () => {
+      const ids = boxes.filter((b) => b.checked).map((b) => Number(b.value));
+      if (!ids.length) return toast('Tick the dancers who advance.', true);
+      if (!confirm(`Move ${ids.length} dancer${ids.length === 1 ? '' : 's'} to the ${RN[to].toLowerCase()}? Judges will then see that round.`)) return;
+      try { await api('round-advance', { method: 'POST', body: { competitionId: cid, toRound: to, orderIds: ids } }); $('j-view').value = to; toast(`Now in the ${RN[to].toLowerCase()}.`); loadJudgingFor(); } catch (e) { fail(e); }
+    } }, `Advance ticked to ${RN[to]}`);
+    if (isCurrent && view === 'prelims') acts.push(advance('semis'), advance('finals'));
+    if (isCurrent && view === 'semis') acts.push(advance('finals'));
+    if (r.currentRound !== 'prelims') acts.push(el('button', { class: 'btn', type: 'button', onclick: async () => {
+      if (!confirm('Send judges back to the previous round? Nothing is deleted.')) return;
+      try { const b = await api('round-back', { method: 'POST', body: { competitionId: cid } }); $('j-view').value = b.currentRound; loadJudgingFor(); } catch (e) { fail(e); }
+    } }, 'Go back a round'));
+    acts.push(el('button', { class: 'btn', type: 'button', onclick: loadJudgingFor }, 'Refresh'));
+    acts.push(el('button', { class: 'btn' + (r.resultsPublished ? '' : ' solid'), type: 'button', onclick: async () => {
+      const publish = !r.resultsPublished;
+      if (publish && !confirm('Publish the top 3 from the finals in each group on the public competition page?')) return;
+      try { await api('results-publish', { method: 'POST', body: { competitionId: cid, published: publish } }); toast(publish ? 'Results are live.' : 'Results hidden.'); loadJudgingFor(); } catch (e) { fail(e); }
+    } }, r.resultsPublished ? 'Unpublish finals results' : 'Publish finals results'));
+    $('j-actions').replaceChildren(...acts);
   } catch (e) { fail(e); }
 }
 $('j-comp').addEventListener('change', loadJudgingFor);
-$('j-refresh').onclick = loadJudgingFor;
+$('j-view').addEventListener('change', loadJudgingFor);
 $('j-save').onclick = async () => {
   const ids = [...document.querySelectorAll('#j-judges input:checked')].map((i) => Number(i.value));
   try { await api('judge-assign', { method: 'POST', body: { competitionId: Number($('j-comp').value), judgeIds: ids } }); toast('Judges saved.'); await loadJudging(); } catch (e) { fail(e); }
 };
-$('j-publish').onclick = async () => {
-  const publish = !$('j-publish').dataset.published;
-  if (publish && !confirm('Publish the top 3 in each entry type on the public competition page?')) return;
-  try { await api('results-publish', { method: 'POST', body: { competitionId: Number($('j-comp').value), published: publish } }); toast(publish ? 'Results are live.' : 'Results hidden.'); loadJudgingFor(); } catch (e) { fail(e); }
-};
-
 init();

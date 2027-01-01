@@ -9,12 +9,16 @@
 <link rel="stylesheet" href="../assets/css/style.css">
 <link rel="stylesheet" href="../assets/css/admin.css">
 <style>
-.j-entry{ display:grid; grid-template-columns:1fr; gap:10px; padding:16px; border:1px solid var(--line); background:var(--bg-raise); border-radius:4px; margin-bottom:12px; }
-.j-entry h3{ margin:0; font-size:1.1rem; } .j-entry small{ opacity:.7; }
-.j-row{ display:flex; gap:14px; flex-wrap:wrap; align-items:center; }
-.j-row input[type=number]{ width:90px; font-size:1.3rem; padding:10px; }
-.j-row input[type=text]{ flex:1; min-width:180px; }
-.j-saved{ font-size:.85rem; opacity:.7; min-height:1em; }
+.j-entry{ display:grid; gap:10px; padding:16px; border:1px solid var(--line); background:var(--bg-raise); border-radius:4px; margin-bottom:12px; }
+.j-entry h3{ margin:0; font-size:1.1rem; }
+.j-marks{ display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
+.j-marks button{ padding:14px 6px; font-size:1rem; border:2px solid var(--line); background:transparent; color:inherit; border-radius:4px; cursor:pointer; }
+.j-marks button[aria-pressed=true]{ background:var(--gold, #d4a24c); color:#111; border-color:var(--gold, #d4a24c); font-weight:700; }
+.j-rank{ display:flex; align-items:center; gap:12px; padding:12px 14px; border:1px solid var(--line); background:var(--bg-raise); border-radius:4px; margin-bottom:8px; }
+.j-rank .pos{ font-size:1.4rem; font-weight:700; width:2.2rem; } .j-rank .nm{ flex:1; }
+.j-rank button{ padding:8px 14px; font-size:1.1rem; }
+.j-saved{ font-size:.9rem; opacity:.8; min-height:1em; }
+.j-round{ display:inline-block; padding:4px 12px; border:1px solid var(--line); border-radius:99px; text-transform:uppercase; letter-spacing:.08em; font-size:.8rem; }
 </style>
 </head>
 <body class="admin">
@@ -32,7 +36,9 @@
   </section>
   <section id="score" hidden>
     <div class="tab-head"><h1 id="c-title"></h1><button class="btn" id="back" type="button">← Back</button></div>
-    <p class="hint">Score each dancer 0–10 (halves and tenths are fine). Tick “Callback” to bring them back. Everything saves as you go. Only you and the organizers see your scores.</p>
+    <p><span class="j-round" id="round"></span></p>
+    <p class="hint" id="how"></p>
+    <div><button class="btn" id="reload" type="button">Refresh</button></div>
     <div id="entries"></div>
   </section>
 </main>
