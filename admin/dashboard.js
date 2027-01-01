@@ -26,6 +26,7 @@ function range(a, b) {
 
 async function init() {
   try { me = await api('me'); } catch { location.href = 'login.html'; return; }
+  if (me.admin.role === 'judge') { location.href = 'judge.html'; return; }
   setCsrf(me.csrf); pages = me.events;
   $('who').textContent = me.admin.name;
   $('logout').onclick = async () => { await api('logout', { method: 'POST', body: {} }); location.href = 'login.html'; };
@@ -43,6 +44,7 @@ function showTab(name) {
   if (name === 'subscribers') loadSubscribers();
   if (name === 'listings') loadListings();
   if (name === 'team') loadTeam();
+  if (name === 'judging') loadJudging();
 }
 
 // ---------- events ----------
@@ -276,13 +278,18 @@ async function loadListings() {
 async function loadTeam() {
   try {
     const [{ admins }, { invites }] = await Promise.all([api('admins'), api('invites')]);
-    $('admin-list').replaceChildren(...admins.map((a) => el('li', {}, el('span', {}, `${a.name} · ${a.email}`),
+    $('admin-list').replaceChildren(...admins.filter((a) => a.role === 'admin').map((a) => el('li', {}, el('span', {}, `${a.name} · ${a.email}`),
       a.id === me.admin.id ? el('small', {}, ' (you)') : el('button', { class: 'link-btn danger', onclick: async () => {
         if (!confirm(`Remove ${a.name} as an admin?`)) return;
         try { await api('admin-remove', { method: 'POST', body: { id: a.id } }); loadTeam(); } catch (e) { fail(e); }
       } }, 'Remove'))));
+    $('judge-list').replaceChildren(...(admins.filter((a) => a.role === 'judge').map((a) => el('li', {}, el('span', {}, `${a.name} · ${a.email}`),
+      el('button', { class: 'link-btn danger', onclick: async () => {
+        if (!confirm(`Remove ${a.name} as a judge? Their scores will be deleted.`)) return;
+        try { await api('admin-remove', { method: 'POST', body: { id: a.id } }); loadTeam(); } catch (e) { fail(e); }
+      } }, 'Remove'))).concat(admins.some((a) => a.role === 'judge') ? [] : [el('li', { class: 'empty' }, 'None yet')])));
     $('invite-list').replaceChildren(...(invites.length ? invites.map((i) => el('li', {},
-      el('span', {}, `${i.email || 'Anyone with the link'} · expires ${fmt(i.expires_at)}`),
+      el('span', {}, `${i.role === 'judge' ? 'Judge · ' : ''}${i.email || 'Anyone with the link'} · expires ${fmt(i.expires_at)}`),
       el('button', { class: 'link-btn danger', onclick: async () => { await api('invite-revoke', { method: 'POST', body: { id: i.id } }); loadTeam(); } }, 'Revoke')))
       : [el('li', { class: 'empty' }, 'None')]));
   } catch (e) { fail(e); }
@@ -290,10 +297,56 @@ async function loadTeam() {
 $('invite-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   try {
-    const { link } = await api('invite-create', { method: 'POST', body: { email: e.target.elements.email.value } });
+    const { link } = await api('invite-create', { method: 'POST', body: { email: e.target.elements.email.value, role: e.target.elements.role.value } });
     $('invite-link').value = link; $('invite-out').hidden = false; e.target.reset(); loadTeam();
   } catch (ex) { fail(ex); }
 });
 $('copy-invite').onclick = async () => { $('invite-link').select(); try { await navigator.clipboard.writeText($('invite-link').value); toast('Copied.'); } catch { document.execCommand('copy'); } };
+
+// ---------- judging ----------
+let judgeData = [];
+async function loadJudging() {
+  try {
+    const [{ competitions }, { judges }] = await Promise.all([api('competitions'), api('judges')]);
+    judgeData = judges;
+    const sel = $('j-comp'), keep = sel.value;
+    sel.replaceChildren(...competitions.map((c) => el('option', { value: c.id }, `${c.title} · ${range(c.date, c.endDate)}`)));
+    if (keep && competitions.some((c) => String(c.id) === keep)) sel.value = keep;
+    if (!competitions.length) { $('j-results').replaceChildren(el('p', { class: 'empty' }, 'Create a competition first.')); return; }
+    await loadJudgingFor();
+  } catch (e) { fail(e); }
+}
+async function loadJudgingFor() {
+  const cid = Number($('j-comp').value);
+  if (!cid) return;
+  try {
+    const r = await api('results', { query: { competition: cid } });
+    $('j-judges').replaceChildren(...(judgeData.length ? judgeData.map((j) => el('label', { class: 'radio' },
+      el('input', { type: 'checkbox', value: j.id, checked: j.competition_ids.includes(cid) }), ` ${j.name} (${j.email})`))
+      : [el('p', { class: 'empty' }, 'No judges yet. Invite one from the Team tab.')]));
+    $('j-publish').textContent = r.competition.resultsPublished ? 'Unpublish results' : 'Publish results to dancers';
+    $('j-publish').dataset.published = r.competition.resultsPublished ? '1' : '';
+    const nJ = r.judges.length;
+    $('j-results').replaceChildren(...(r.groups.some((g) => g.entries.length) ? r.groups.filter((g) => g.entries.length).map((g) => el('div', {},
+      el('h3', {}, g.name),
+      el('div', { class: 'table-wrap' }, el('table', {},
+        el('thead', {}, el('tr', {}, ...['Place', 'Entrant', 'Average', 'Judges scored', 'Callbacks'].map((h) => el('th', {}, h)))),
+        el('tbody', {}, ...g.entries.map((e) => el('tr', {},
+          el('td', {}, e.rank || '—'), el('td', {}, e.name), el('td', {}, e.avg == null ? '—' : e.avg.toFixed(2)),
+          el('td', {}, `${e.judgesScored} of ${nJ}`), el('td', {}, e.callbacks))))))))
+      : [el('p', { class: 'empty' }, 'No paid entrants yet.')]));
+  } catch (e) { fail(e); }
+}
+$('j-comp').addEventListener('change', loadJudgingFor);
+$('j-refresh').onclick = loadJudgingFor;
+$('j-save').onclick = async () => {
+  const ids = [...document.querySelectorAll('#j-judges input:checked')].map((i) => Number(i.value));
+  try { await api('judge-assign', { method: 'POST', body: { competitionId: Number($('j-comp').value), judgeIds: ids } }); toast('Judges saved.'); await loadJudging(); } catch (e) { fail(e); }
+};
+$('j-publish').onclick = async () => {
+  const publish = !$('j-publish').dataset.published;
+  if (publish && !confirm('Publish the top 3 in each entry type on the public competition page?')) return;
+  try { await api('results-publish', { method: 'POST', body: { competitionId: Number($('j-comp').value), published: publish } }); toast(publish ? 'Results are live.' : 'Results hidden.'); loadJudgingFor(); } catch (e) { fail(e); }
+};
 
 init();

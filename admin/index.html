@@ -16,6 +16,7 @@
     <nav class="admin-tabs" id="tabs">
       <button data-tab="competitions" class="active">Competitions</button>
       <button data-tab="buyers">Entrants</button>
+      <button data-tab="judging">Judging</button>
       <button data-tab="bundles">Bundles</button>
       <button data-tab="redemptions">Redemptions</button>
       <button data-tab="subscribers">Newsletter</button>
@@ -99,6 +100,23 @@
     <p class="hint">When you’ve set someone up with their pass, click “Mark handled” so it drops off the New list.</p>
   </section>
 
+  <section id="tab-judging" class="tab" hidden>
+    <div class="tab-head"><h1>Judging</h1></div>
+    <div class="filters"><label>Competition<select id="j-comp"></select></label></div>
+    <div class="panel">
+      <h2>Judges for this competition</h2>
+      <p class="hint">Invite judges from the Team tab (choose “Judge”). Tick the judges who score this competition. They only see the competitions you assign, and they can't see each other's scores.</p>
+      <div id="j-judges" class="plain-list"></div>
+      <div><button class="btn solid" id="j-save" type="button">Save judges</button></div>
+    </div>
+    <div class="panel">
+      <h2>Results</h2>
+      <p class="hint">Scores run 0–10. Each entrant's score is the average of the judges who scored them, ranked within each entry type. Entrants can't see anything until you publish.</p>
+      <div id="j-results"></div>
+      <div class="form-actions"><button class="btn" id="j-refresh" type="button">Refresh</button><button class="btn solid" id="j-publish" type="button"></button></div>
+    </div>
+  </section>
+
   <section id="tab-subscribers" class="tab" hidden>
     <div class="tab-head"><h1>Newsletter signups</h1><span><button class="btn" id="sub-sync" type="button">Sync to Mailchimp</button> <a class="btn" href="/api/admin/subscribers-csv">Download CSV</a></span></div>
     <p id="sub-summary" class="hint"></p>
@@ -119,13 +137,14 @@
     <div class="panel">
       <h2>Invite someone</h2>
       <p class="hint">They'll get a one-time link (valid 7 days) to pick their own password. Send it to them yourself.</p>
-      <form id="invite-form" class="inline-form"><input type="email" name="email" placeholder="Their email (optional, locks the link to it)"><button class="btn solid" type="submit">Create invite link</button></form>
+      <form id="invite-form" class="inline-form"><select name="role" aria-label="Role"><option value="admin">Admin (full access)</option><option value="judge">Judge (scoring only)</option></select><input type="email" name="email" placeholder="Their email (optional, locks the link to it)"><button class="btn solid" type="submit">Create invite link</button></form>
       <div id="invite-out" class="invite-out" hidden><input id="invite-link" readonly><button class="btn" id="copy-invite" type="button">Copy</button></div>
     </div>
     <div class="panel"><h2>Admins</h2><ul id="admin-list" class="plain-list"></ul></div>
+    <div class="panel"><h2>Judges</h2><ul id="judge-list" class="plain-list"></ul></div>
     <div class="panel"><h2>Pending invites</h2><ul id="invite-list" class="plain-list"></ul></div>
   </section>
 </main>
-<script type="module" src="dashboard.js?v=3"></script>
+<script type="module" src="dashboard.js?v=4"></script>
 </body>
 </html>

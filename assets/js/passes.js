@@ -65,7 +65,16 @@
       card.appendChild(h);
       if (c.prize) { var pz = el('p', 'pass-prize'); pz.appendChild(el('strong', null, 'Prize: ')); pz.appendChild(document.createTextNode(c.prize)); card.appendChild(pz); }
       if (c.description) card.appendChild(el('p', 'pass-desc', c.description));
-      c.passes.forEach(function (p) { card.appendChild(passRow(c, p)); });
+      if (c.results && c.results.length) {
+        var rs = el('div', 'pass-results'); rs.appendChild(el('h4', null, 'Results'));
+        c.results.forEach(function (g) {
+          rs.appendChild(el('p', 'pass-meta', g.name));
+          var ol = el('ol'); g.placements.forEach(function (pl) { ol.appendChild(el('li', null, pl.place + ' · ' + pl.name)); });
+          ol.style.listStyle = 'none'; ol.style.padding = '0'; rs.appendChild(ol);
+        });
+        card.appendChild(rs);
+      }
+      if (!c.past) c.passes.forEach(function (p) { card.appendChild(passRow(c, p)); });
       box.appendChild(card);
     });
   }

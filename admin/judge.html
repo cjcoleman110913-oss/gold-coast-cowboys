@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex,nofollow">
+<title>Judging — GCC</title>
+<link rel="icon" href="../assets/img/gcc-logo.png?v=2">
+<link rel="stylesheet" href="../assets/css/style.css">
+<link rel="stylesheet" href="../assets/css/admin.css">
+<style>
+.j-entry{ display:grid; grid-template-columns:1fr; gap:10px; padding:16px; border:1px solid var(--line); background:var(--bg-raise); border-radius:4px; margin-bottom:12px; }
+.j-entry h3{ margin:0; font-size:1.1rem; } .j-entry small{ opacity:.7; }
+.j-row{ display:flex; gap:14px; flex-wrap:wrap; align-items:center; }
+.j-row input[type=number]{ width:90px; font-size:1.3rem; padding:10px; }
+.j-row input[type=text]{ flex:1; min-width:180px; }
+.j-saved{ font-size:.85rem; opacity:.7; min-height:1em; }
+</style>
+</head>
+<body class="admin">
+<header class="admin-bar">
+  <div class="admin-bar-inner">
+    <a class="admin-brand" href="judge.html"><img src="../assets/img/gcc-logo.png?v=2" alt=""><span>GCC JUDGING</span></a>
+    <div class="admin-user"><span id="who"></span> <button class="link-btn" id="logout">Log out</button></div>
+  </div>
+</header>
+<main class="admin-main">
+  <div id="toast" class="toast" role="status" hidden></div>
+  <section id="pick">
+    <div class="tab-head"><h1>Your competitions</h1></div>
+    <div id="comp-list"></div>
+  </section>
+  <section id="score" hidden>
+    <div class="tab-head"><h1 id="c-title"></h1><button class="btn" id="back" type="button">← Back</button></div>
+    <p class="hint">Score each dancer 0–10 (halves and tenths are fine). Tick “Callback” to bring them back. Everything saves as you go. Only you and the organizers see your scores.</p>
+    <div id="entries"></div>
+  </section>
+</main>
+<script type="module" src="judge.js"></script>
+</body>
+</html>

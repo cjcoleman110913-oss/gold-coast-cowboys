@@ -6,6 +6,7 @@ import {
   startSession, endSession, requireAdmin, assertNotLocked, recordFailure, clearFailures
 } from '../../lib/auth.js';
 import { listCompetitions, ROLES } from '../../lib/passes.js';
+import { computeResults } from '../../lib/judging.js';
 import { listBundles } from '../../lib/bundles.js';
 import { getStripe } from '../../lib/stripe.js';
 import { sendEmail } from '../../lib/notify.js';
@@ -81,7 +82,7 @@ const actions = {
 
   async me(req, res) {
     need(req, 'GET');
-    const { admin, csrf } = await requireAdmin(req);
+    const { admin, csrf } = await requireAdmin(req, { allowJudge: true });
     send(res, 200, { admin, csrf, events: EVENT_SLUGS });
   },
 
@@ -92,9 +93,10 @@ const actions = {
     const b = await readJson(req);
     const email = String(b.email || '').trim().toLowerCase() || null;
     if (email && !EMAIL_RE.test(email)) throw new HttpError(400, 'Enter a valid email or leave it blank.');
+    const role = b.role === 'judge' ? 'judge' : 'admin';
     const token = newToken();
-    await query(`INSERT INTO invites (token_hash, email, created_by, expires_at) VALUES ($1,$2,$3, now() + interval '7 days')`,
-      [sha256(token), email, admin.id]);
+    await query(`INSERT INTO invites (token_hash, email, role, created_by, expires_at) VALUES ($1,$2,$3,$4, now() + interval '7 days')`,
+      [sha256(token), email, role, admin.id]);
     send(res, 200, { link: `${origin(req)}/admin/accept.html?token=${token}`, expiresInDays: 7 });
   },
 
@@ -102,7 +104,7 @@ const actions = {
     need(req, 'GET');
     await requireAdmin(req);
     const { rows } = await query(
-      `SELECT i.id, i.email, i.expires_at, a.name AS invited_by FROM invites i LEFT JOIN admins a ON a.id = i.created_by
+      `SELECT i.id, i.email, i.role, i.expires_at, a.name AS invited_by FROM invites i LEFT JOIN admins a ON a.id = i.created_by
         WHERE i.used_at IS NULL AND i.expires_at > now() ORDER BY i.created_at DESC`);
     send(res, 200, { invites: rows });
   },
@@ -119,9 +121,9 @@ const actions = {
     need(req, 'GET');
     const token = url(req).searchParams.get('token') || '';
     const { rows } = await query(
-      'SELECT email FROM invites WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()', [sha256(token)]);
+      'SELECT email, role FROM invites WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()', [sha256(token)]);
     if (!rows[0]) throw new HttpError(404, 'This invite link is invalid or has expired.');
-    send(res, 200, { email: rows[0].email });
+    send(res, 200, { email: rows[0].email, role: rows[0].role });
   },
 
   async accept(req, res) {
@@ -135,14 +137,14 @@ const actions = {
     const id = await tx(async (db) => {
       // Single-use: claim the invite atomically.
       const { rows } = await db.query(
-        `UPDATE invites SET used_at = now() WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING email`,
+        `UPDATE invites SET used_at = now() WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING email, role`,
         [sha256(String(b.token || ''))]);
       if (!rows[0]) throw new HttpError(404, 'This invite link is invalid or has expired.');
       if (rows[0].email && rows[0].email !== email) throw new HttpError(400, `This invite is for ${rows[0].email}.`);
       const { rows: dupe } = await db.query('SELECT 1 FROM admins WHERE email = $1', [email]);
       if (dupe[0]) throw new HttpError(409, 'An admin with that email already exists.');
-      const r = await db.query('INSERT INTO admins (email, name, password_hash) VALUES ($1,$2,$3) RETURNING id',
-        [email, name, hashPassword(b.password)]);
+      const r = await db.query('INSERT INTO admins (email, name, password_hash, role) VALUES ($1,$2,$3,$4) RETURNING id',
+        [email, name, hashPassword(b.password), rows[0].role]);
       return r.rows[0].id;
     });
     const csrf = startSession(res, id);
@@ -152,7 +154,7 @@ const actions = {
   async admins(req, res) {
     need(req, 'GET');
     await requireAdmin(req);
-    const { rows } = await query('SELECT id, name, email, created_at FROM admins ORDER BY id');
+    const { rows } = await query('SELECT id, name, email, role, created_at FROM admins ORDER BY id');
     send(res, 200, { admins: rows });
   },
 
@@ -275,6 +277,112 @@ const actions = {
       `SELECT count(*)::int AS n FROM orders o JOIN pass_types pt ON pt.id = o.pass_type_id WHERE pt.competition_id = $1`, [id]);
     if (n > 0) throw new HttpError(409, 'This competition has entries, so it can’t be deleted. Hide it instead.');
     await query('DELETE FROM competitions WHERE id = $1', [id]);
+    send(res, 200, { ok: true });
+  },
+
+  // ---------- judging ----------
+  // Judges are admin-table accounts with role 'judge'. They can only reach the judge-* actions below.
+  async judges(req, res) {
+    need(req, 'GET');
+    await requireAdmin(req);
+    const { rows } = await query(
+      `SELECT a.id, a.name, a.email, COALESCE(array_agg(ja.competition_id) FILTER (WHERE ja.competition_id IS NOT NULL), '{}') AS competition_ids
+         FROM admins a LEFT JOIN judge_assignments ja ON ja.judge_id = a.id WHERE a.role = 'judge' GROUP BY a.id ORDER BY a.name`);
+    send(res, 200, { judges: rows });
+  },
+
+  async 'judge-assign'(req, res) {
+    need(req, 'POST');
+    await requireAdmin(req);
+    const b = await readJson(req);
+    const cid = Number.parseInt(b.competitionId, 10);
+    const ids = [...new Set((Array.isArray(b.judgeIds) ? b.judgeIds : []).map((x) => Number.parseInt(x, 10)))];
+    if (!Number.isInteger(cid) || ids.some((x) => !Number.isInteger(x))) throw new HttpError(400, 'Invalid request.');
+    await tx(async (db) => {
+      const { rows: c } = await db.query('SELECT 1 FROM competitions WHERE id = $1', [cid]);
+      if (!c[0]) throw new HttpError(404, 'Competition not found.');
+      if (ids.length) {
+        const { rows: ok } = await db.query(`SELECT id FROM admins WHERE role = 'judge' AND id = ANY($1::int[])`, [ids]);
+        if (ok.length !== ids.length) throw new HttpError(400, 'Only judges can be assigned.');
+      }
+      await db.query('DELETE FROM judge_assignments WHERE competition_id = $1', [cid]);
+      for (const id of ids) await db.query('INSERT INTO judge_assignments (competition_id, judge_id) VALUES ($1,$2)', [cid, id]);
+    });
+    send(res, 200, { ok: true });
+  },
+
+  async results(req, res) {
+    need(req, 'GET');
+    await requireAdmin(req);
+    const cid = Number.parseInt(url(req).searchParams.get('competition'), 10);
+    const { rows: [c] } = await query('SELECT id, title, results_published FROM competitions WHERE id = $1', [cid]);
+    if (!c) throw new HttpError(404, 'Competition not found.');
+    send(res, 200, { competition: { id: c.id, title: c.title, resultsPublished: c.results_published }, ...(await computeResults(cid)) });
+  },
+
+  async 'results-publish'(req, res) {
+    need(req, 'POST');
+    await requireAdmin(req);
+    const b = await readJson(req);
+    const r = await query('UPDATE competitions SET results_published = $2 WHERE id = $1 RETURNING id', [Number.parseInt(b.competitionId, 10), b.published === true]);
+    if (!r.rows[0]) throw new HttpError(404, 'Competition not found.');
+    send(res, 200, { ok: true });
+  },
+
+  // --- what a judge sees: only their assigned competitions, only their own scores ---
+  async 'judge-competitions'(req, res) {
+    need(req, 'GET');
+    const { admin } = await requireAdmin(req, { allowJudge: true });
+    if (admin.role !== 'judge') throw new HttpError(403, 'This page is for judges.');
+    const { rows } = await query(
+      `SELECT c.id, c.title, c.event_date, c.location FROM judge_assignments ja JOIN competitions c ON c.id = ja.competition_id
+        WHERE ja.judge_id = $1 ORDER BY c.event_date NULLS LAST, c.title`, [admin.id]);
+    send(res, 200, { competitions: rows, judge: { name: admin.name } });
+  },
+
+  async 'judge-entries'(req, res) {
+    need(req, 'GET');
+    const { admin } = await requireAdmin(req, { allowJudge: true });
+    if (admin.role !== 'judge') throw new HttpError(403, 'This page is for judges.');
+    const cid = Number.parseInt(url(req).searchParams.get('competition'), 10);
+    const { rows: [c] } = await query(
+      `SELECT c.id, c.title FROM judge_assignments ja JOIN competitions c ON c.id = ja.competition_id WHERE ja.judge_id = $1 AND c.id = $2`, [admin.id, cid]);
+    if (!c) throw new HttpError(403, 'You are not assigned to this competition.');
+    const { rows } = await query(
+      `SELECT o.id AS order_id, o.buyer_name AS name, pt.name AS entry, pt.role, s.score::float AS score, COALESCE(s.callback, false) AS callback, s.comment
+         FROM orders o JOIN pass_types pt ON pt.id = o.pass_type_id
+         LEFT JOIN scores s ON s.order_id = o.id AND s.judge_id = $2
+        WHERE pt.competition_id = $1 AND o.status = 'paid' ORDER BY pt.id, o.id`, [cid, admin.id]);
+    send(res, 200, { competition: c, entries: rows });
+  },
+
+  async 'judge-score'(req, res) {
+    need(req, 'POST');
+    const { admin } = await requireAdmin(req, { allowJudge: true });
+    if (admin.role !== 'judge') throw new HttpError(403, 'This page is for judges.');
+    const b = await readJson(req);
+    const orderId = Number.parseInt(b.orderId, 10);
+    if (!Number.isInteger(orderId)) throw new HttpError(400, 'Invalid request.');
+    const { rows: [o] } = await query(
+      `SELECT o.id FROM orders o JOIN pass_types pt ON pt.id = o.pass_type_id
+         JOIN judge_assignments ja ON ja.competition_id = pt.competition_id AND ja.judge_id = $2
+        WHERE o.id = $1 AND o.status = 'paid'`, [orderId, admin.id]);
+    if (!o) throw new HttpError(403, 'You are not assigned to score this entry.');
+    let score = null;
+    if (b.score !== '' && b.score != null) {
+      score = Math.round(Number(b.score) * 10) / 10;
+      if (!Number.isFinite(score) || score < 0 || score > 10) throw new HttpError(400, 'Scores run from 0 to 10.');
+    }
+    const callback = b.callback === true;
+    const comment = String(b.comment || '').trim().slice(0, 1000) || null;
+    if (score == null && !callback && !comment) {
+      await query('DELETE FROM scores WHERE order_id = $1 AND judge_id = $2', [orderId, admin.id]);
+    } else {
+      await query(
+        `INSERT INTO scores (order_id, judge_id, score, callback, comment) VALUES ($1,$2,$3,$4,$5)
+         ON CONFLICT (order_id, judge_id) DO UPDATE SET score = $3, callback = $4, comment = $5, updated_at = now()`,
+        [orderId, admin.id, score, callback, comment]);
+    }
     send(res, 200, { ok: true });
   },
 
