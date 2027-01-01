@@ -613,9 +613,11 @@ test('bundles: sales close after May 26, 2027', async () => {
 
 test('newsletter: signups are stored once, validated, and exportable by admin', async () => {
   const anon = new Client();
-  assert.equal((await anon.req('POST', '/api/subscribe', { email: 'nope' })).status, 400);
-  assert.equal((await anon.req('POST', '/api/subscribe', { email: 'Fan@X.com ', source: 'popup' })).status, 200);
-  assert.equal((await anon.req('POST', '/api/subscribe', { email: 'fan@x.com', source: 'footer' })).status, 200);
+  assert.equal((await anon.req('POST', '/api/subscribe', { name: 'Nope', email: 'nope' })).status, 400);
+  assert.equal((await anon.req('POST', '/api/subscribe', { email: 'fan@x.com', source: 'popup' })).status, 400, 'name is required');
+  assert.equal((await anon.req('POST', '/api/subscribe', { name: '   ', email: 'fan@x.com' })).status, 400, 'blank name is not a name');
+  assert.equal((await anon.req('POST', '/api/subscribe', { name: 'Fan One', email: 'Fan@X.com ', source: 'popup' })).status, 200);
+  assert.equal((await anon.req('POST', '/api/subscribe', { name: 'Fan One', email: 'fan@x.com', source: 'footer' })).status, 200);
   const { rows } = await S.db.query('SELECT email, source FROM subscribers');
   assert.deepEqual(rows, [{ email: 'fan@x.com', source: 'popup' }], 'duplicate ignored, lowercased');
   assert.equal((await anon.req('GET', '/api/admin/subscribers')).status, 401);
@@ -635,7 +637,7 @@ test('newsletter: signups are pushed to Mailchimp when configured, and never fai
     assert.deepEqual(JSON.parse(calls[0][1].body).merge_fields, { FNAME: 'Casey', LNAME: 'Lee Jones' });
     assert.equal((await S.db.query("SELECT name FROM subscribers WHERE email='mc@x.com'")).rows[0].name, 'Casey Lee Jones');
     globalThis.fetch = async (url, o) => { if (!String(url).includes('mailchimp')) return realFetch(url, o); throw new Error('down'); };
-    assert.equal((await anon.req('POST', '/api/subscribe', { email: 'mc2@x.com' })).status, 200, 'Mailchimp outage does not fail signup');
+    assert.equal((await anon.req('POST', '/api/subscribe', { name: 'Mo Two', email: 'mc2@x.com' })).status, 200, 'Mailchimp outage does not fail signup');
     assert.equal((await S.db.query(`SELECT count(*)::int n FROM subscribers WHERE email IN ('mc@x.com','mc2@x.com')`)).rows[0].n, 2);
   } finally { globalThis.fetch = realFetch; delete process.env.MAILCHIMP_API_KEY; delete process.env.MAILCHIMP_AUDIENCE_ID; }
 });

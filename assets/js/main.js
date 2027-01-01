@@ -40,9 +40,9 @@ document.addEventListener('DOMContentLoaded', function () {
       var btn = form.querySelector('button'); btn.disabled = true; msg.textContent = '';
       fetch('/api/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: form.querySelector('input[name=name]').value, email: form.querySelector('input[type=email]').value, source: 'popup' }) })
-        .then(function (r) { if (!r.ok) throw 0; form.style.display = 'none'; msg.textContent = 'Thanks for subscribing! \u{1F920}';
+        .then(function (r) { if (!r.ok) return r.json().then(function (d) { throw new Error(d && d.error); }, function () { throw new Error(); }); form.style.display = 'none'; msg.textContent = 'Thanks for subscribing! \u{1F920}';
           try { localStorage.setItem('gcc-subscribed', '1'); } catch (x) {} setTimeout(function () { d.close(); }, 2200); })
-        .catch(function () { btn.disabled = false; msg.textContent = 'That didn\u2019t go through. Check your email and try again.'; });
+        .catch(function (err) { btn.disabled = false; msg.textContent = (err && err.message) || 'That didn\u2019t go through. Check your name and email and try again.'; });
     });
     try { sessionStorage.setItem('gcc-popup-seen', '1'); } catch (e) {}
     d.showModal();

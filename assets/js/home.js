@@ -47,9 +47,9 @@ document.addEventListener('DOMContentLoaded', function () {
       var btn = form.querySelector('button'); btn.disabled = true;
       fetch('/api/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: form.querySelector('input[name=name]').value, email: form.querySelector('input[type=email]').value, source: 'footer' }) })
-        .then(function (r) { if (!r.ok) throw 0; form.style.display = 'none'; success.style.display = 'block';
+        .then(function (r) { if (!r.ok) return r.json().then(function (d) { throw new Error(d && d.error); }, function () { throw new Error(); }); form.style.display = 'none'; success.style.display = 'block';
           try { localStorage.setItem('gcc-subscribed', '1'); } catch (x) {} })
-        .catch(function () { btn.disabled = false; alert('Sorry, that didn\u2019t go through. Please check your email and try again.'); });
+        .catch(function (err) { btn.disabled = false; alert((err && err.message) || 'Sorry, that didn\u2019t go through. Please check your name and email and try again.'); });
     });
   }
 });
